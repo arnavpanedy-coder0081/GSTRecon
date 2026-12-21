@@ -1,0 +1,108 @@
+name: Build desktop installer
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+      label:
+        required: true
+        type: string
+
+jobs:
+  build:
+    runs-on: ${{ inputs.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Check release version
+        shell: bash
+        run: |
+          version=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "desktop-v$version" ]]; then
+            echo "Tag must match desktop-v$version"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_NAME" == release/desktop-* && "$GITHUB_REF_NAME" != "release/desktop-$version" ]]; then
+            echo "Release branch must match version $version"
+            exit 1
+          fi
+
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt "pyinstaller>=6.11,<7"
+      - name: Bundle backend
+        run: python scripts/build_backend.py
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Install Tauri CLI
+        run: npm install --global @tauri-apps/cli@2
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        working-directory: desktop/src-tauri
+        shell: bash
+        run: tauri build --bundles nsis
+      - name: Build macOS application
+        if: runner.os == 'macOS'
+        working-directory: desktop/src-tauri
+        run: tauri build --bundles app
+
+      - name: Create macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          apps=(desktop/src-tauri/target/release/bundle/macos/*.app)
+          if [[ ${#apps[@]} -ne 1 ]]; then
+            echo "Expected one application bundle"
+            exit 1
+          fi
+          stage=$(mktemp -d "$RUNNER_TEMP/gstrecon-dmg.XXXXXX")
+          ditto "${apps[0]}" "$stage/GSTRecon.app"
+          ln -s /Applications "$stage/Applications"
+          mkdir -p desktop/src-tauri/target/release/bundle/dmg
+          output=desktop/src-tauri/target/release/bundle/dmg/GSTRecon.dmg
+          for attempt in {1..8}; do
+            if hdiutil create -volname GSTRecon -srcfolder "$stage" -format UDZO -ov "$output"; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "Could not create the disk image"
+          exit 1
+
+      - name: Collect installer
+        shell: bash
+        env:
+          PLATFORM: ${{ inputs.label }}
+        run: |
+          version=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
+          shopt -s nullglob
+          mkdir -p release-artifacts
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            files=(desktop/src-tauri/target/release/bundle/nsis/*.exe)
+            destination="release-artifacts/GSTRecon-$version-$PLATFORM-setup.exe"
+          else
+            files=(desktop/src-tauri/target/release/bundle/dmg/*.dmg)
+            destination="release-artifacts/GSTRecon-$version-$PLATFORM.dmg"
+          fi
+          if [[ ${#files[@]} -ne 1 ]]; then
+            echo "Expected one installer, found ${#files[@]}"
+            exit 1
+          fi
+          cp "${files[0]}" "$destination"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ inputs.label }}
+          path: release-artifacts/*
+          if-no-files-found: error

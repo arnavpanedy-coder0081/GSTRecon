@@ -16,80 +16,18 @@ jobs:
         include:
           - os: windows-latest
             label: windows-x64
-            bundle: nsis
-            extension: exe
           - os: macos-15
             label: macos-arm64
-            bundle: dmg
-            extension: dmg
-          - os: macos-15-intel
-            label: macos-x64
-            bundle: dmg
-            extension: dmg
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      os: ${{ matrix.os }}
+      label: ${{ matrix.label }}
 
-      - name: Check release version
-        if: github.ref_type == 'tag'
-        shell: bash
-        run: |
-          version=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
-          if [[ "$GITHUB_REF_NAME" != "desktop-v$version" ]]; then
-            echo "Tag must match desktop-v$version"
-            exit 1
-          fi
-
-      - name: Install backend dependencies
-        run: python -m pip install -r backend/requirements.txt "pyinstaller>=6.11,<7"
-      - name: Bundle backend
-        run: python scripts/build_backend.py
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: npm ci
-      - name: Install Tauri CLI
-        run: npm install --global @tauri-apps/cli@2
-      - name: Build installer
-        working-directory: desktop/src-tauri
-        shell: bash
-        env:
-          BUNDLE: ${{ matrix.bundle }}
-        run: tauri build --bundles "$BUNDLE"
-
-      - name: Collect installer
-        shell: bash
-        env:
-          BUNDLE: ${{ matrix.bundle }}
-          EXTENSION: ${{ matrix.extension }}
-          PLATFORM: ${{ matrix.label }}
-        run: |
-          version=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
-          shopt -s nullglob
-          files=(desktop/src-tauri/target/release/bundle/"$BUNDLE"/*."$EXTENSION")
-          if [[ ${#files[@]} -ne 1 ]]; then
-            echo "Expected one $EXTENSION installer, found ${#files[@]}"
-            exit 1
-          fi
-          mkdir -p release-artifacts
-          if [[ "$EXTENSION" == "exe" ]]; then
-            cp "${files[0]}" "release-artifacts/GSTRecon-$version-$PLATFORM-setup.exe"
-          else
-            cp "${files[0]}" "release-artifacts/GSTRecon-$version-$PLATFORM.dmg"
-          fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: desktop-${{ matrix.label }}
-          path: release-artifacts/*
-          if-no-files-found: error
+  build-intel-mac:
+    uses: ./.github/workflows/desktop-build.yml
+    with:
+      os: macos-15-intel
+      label: macos-x64
 
   publish:
     needs: build-desktop
@@ -100,8 +38,11 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: desktop-*
-          merge-multiple: true
+          name: desktop-windows-x64
+          path: release-artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-macos-arm64
           path: release-artifacts
       - name: Publish GitHub release
         env:
@@ -115,4 +56,25 @@ jobs:
           gh release create "$tag" release-artifacts/* \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "GSTRecon v${tag#desktop-v}" \
-            --notes "Desktop installers for Windows x64 and macOS on Apple Silicon and Intel. The installers are built without a distribution signing certificate."
+            --notes "Desktop installers for Windows x64 and macOS. The installers are built without a distribution signing certificate. An Intel Mac installer is added when its build completes."
+
+  publish-intel-mac:
+    needs: [build-intel-mac, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-macos-x64
+          path: release-artifacts
+      - name: Add Intel Mac installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "branch" ]]; then
+            tag="desktop-v${GITHUB_REF_NAME#release/desktop-}"
+          else
+            tag="$GITHUB_REF_NAME"
+          fi
+          gh release upload "$tag" release-artifacts/* --repo "$GITHUB_REPOSITORY"
