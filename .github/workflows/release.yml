@@ -1,0 +1,98 @@
+name: Cross-Platform Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-desktop:
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python_version: "3.12"
+            platform_label: windows
+          - os: macos-latest
+            python_version: "3.12"
+            platform_label: macos
+          - os: ubuntu-22.04
+            python_version: "3.12"
+            platform_label: linux
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python_version }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux Tauri & OCR system dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf tesseract-ocr
+
+      - name: Install macOS OCR dependency
+        if: matrix.os == 'macos-latest'
+        run: brew install tesseract
+
+      - name: Install Python backend & PyInstaller dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt pyinstaller
+
+      - name: Run backend tests
+        working-directory: backend
+        run: pytest -v
+
+      - name: Build FastAPI sidecar executable
+        run: python scripts/build_backend.py
+
+      - name: Install frontend dependencies & build
+        working-directory: frontend
+        run: |
+          npm install
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Build Tauri desktop bundles
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop/src-tauri
+          tagName: v__VERSION__
+          releaseName: "GSTRecon v__VERSION__"
+          releaseBody: "Cross-platform desktop installers for Windows, macOS, and Linux."
+          releaseDraft: true
+          prerelease: false
+
+      - name: Generate SHA-256 checksums
+        shell: bash
+        run: |
+          mkdir -p release-artifacts
+          find desktop/src-tauri/target/release/bundle -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.dmg" -o -name "*.AppImage" -o -name "*.deb" \) -exec cp {} release-artifacts/ \; || true
+          cd release-artifacts
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum * > SHA256SUMS-${{ matrix.platform_label }}.txt || true
+          else
+            shasum -a 256 * > SHA256SUMS-${{ matrix.platform_label }}.txt || true
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gstrecon-${{ matrix.platform_label }}
+          path: release-artifacts/
