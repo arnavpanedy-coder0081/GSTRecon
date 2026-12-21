@@ -127,7 +127,7 @@ pub fn run() {
                     let _ = proc_child.kill();
                     let _ = proc_child.wait();
                 }
-            }
+            };
         }
     });
 }
