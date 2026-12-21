@@ -3,6 +3,8 @@ name: Windows and macOS desktop release
 on:
   workflow_dispatch:
   push:
+    branches:
+      - "release/desktop-*"
     tags:
       - "desktop-v*"
 
@@ -91,7 +93,7 @@ jobs:
 
   publish:
     needs: build-desktop
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'desktop-v')
+    if: (github.ref_type == 'tag' && startsWith(github.ref_name, 'desktop-v')) || (github.ref_type == 'branch' && startsWith(github.ref_name, 'release/desktop-'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -105,7 +107,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release-artifacts/* \
-            --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "GSTRecon ${GITHUB_REF_NAME#desktop-}" \
+          if [[ "$GITHUB_REF_TYPE" == "branch" ]]; then
+            tag="desktop-v${GITHUB_REF_NAME#release/desktop-}"
+          else
+            tag="$GITHUB_REF_NAME"
+          fi
+          gh release create "$tag" release-artifacts/* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "GSTRecon v${tag#desktop-v}" \
             --notes "Desktop installers for Windows x64 and macOS on Apple Silicon and Intel. The installers are built without a distribution signing certificate."
