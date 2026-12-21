@@ -1,4 +1,4 @@
-#InvoiceIQ — Automated Invoice & GST Reconciliation Desktop Application
+# InvoiceIQ — Automated Invoice & GST Reconciliation Desktop Application
 
 **InvoiceIQ** is an offline-first, cross-platform desktop application for small businesses, freelancers, and accountants to automate matching GST PDF invoices with CSV bank statements.
 
