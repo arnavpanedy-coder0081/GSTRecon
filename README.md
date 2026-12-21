@@ -2,6 +2,12 @@
 
 **InvoiceIQ** is an offline-first, cross-platform desktop application for small businesses, freelancers, and accountants to automate matching GST PDF invoices with CSV bank statements.
 
+## Dashboard Preview
+
+![Financial reconciliation dashboard showing sample invoices and transactions](docs/images/dashboard.png)
+
+The dashboard displays invoice totals, bank transactions, reconciliation rates, and monthly summaries. The preview uses fictional sample data.
+
 ## Key Capabilities
 
 - **Multi-Business Profiles**: Strictly isolated invoices, bank statements, transactions, matching rules, discrepancies, and reports per business with Indian GSTIN validation.
