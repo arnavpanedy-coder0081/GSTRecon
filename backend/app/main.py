@@ -109,4 +109,4 @@ app = create_app()
 if __name__ == "__main__":
     # Enforce localhost-only binding for desktop security
     bind_host = settings.host if settings.host in ("127.0.0.1", "localhost", "::1") else "127.0.0.1"
-    uvicorn.run(app, host=bind_host, port=settings.port, log_level="info")
+    uvicorn.run(app, host=bind_host, port=settings.port, log_config=None)

@@ -1,0 +1,111 @@
+name: Windows and macOS desktop release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "desktop-v*"
+
+jobs:
+  build-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: windows-x64
+            bundle: nsis
+            extension: exe
+          - os: macos-15
+            label: macos-arm64
+            bundle: dmg
+            extension: dmg
+          - os: macos-15-intel
+            label: macos-x64
+            bundle: dmg
+            extension: dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Check release version
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
+          if [[ "$GITHUB_REF_NAME" != "desktop-v$version" ]]; then
+            echo "Tag must match desktop-v$version"
+            exit 1
+          fi
+
+      - name: Install backend dependencies
+        run: python -m pip install -r backend/requirements.txt "pyinstaller>=6.11,<7"
+      - name: Bundle backend
+        run: python scripts/build_backend.py
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Install Tauri CLI
+        run: npm install --global @tauri-apps/cli@2
+      - name: Build installer
+        working-directory: desktop/src-tauri
+        shell: bash
+        env:
+          BUNDLE: ${{ matrix.bundle }}
+        run: tauri build --bundles "$BUNDLE"
+
+      - name: Collect installer
+        shell: bash
+        env:
+          BUNDLE: ${{ matrix.bundle }}
+          EXTENSION: ${{ matrix.extension }}
+          PLATFORM: ${{ matrix.label }}
+        run: |
+          version=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
+          shopt -s nullglob
+          files=(desktop/src-tauri/target/release/bundle/"$BUNDLE"/*."$EXTENSION")
+          if [[ ${#files[@]} -ne 1 ]]; then
+            echo "Expected one $EXTENSION installer, found ${#files[@]}"
+            exit 1
+          fi
+          mkdir -p release-artifacts
+          if [[ "$EXTENSION" == "exe" ]]; then
+            cp "${files[0]}" "release-artifacts/GSTRecon-$version-$PLATFORM-setup.exe"
+          else
+            cp "${files[0]}" "release-artifacts/GSTRecon-$version-$PLATFORM.dmg"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.label }}
+          path: release-artifacts/*
+          if-no-files-found: error
+
+  publish:
+    needs: build-desktop
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'desktop-v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: desktop-*
+          merge-multiple: true
+          path: release-artifacts
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release-artifacts/* \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "GSTRecon ${GITHUB_REF_NAME#desktop-}" \
+            --notes "Desktop installers for Windows x64 and macOS on Apple Silicon and Intel. The installers are built without a distribution signing certificate."
